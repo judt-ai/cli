@@ -59,7 +59,7 @@ var operations = []Operation{
 	{
 		ID: "create_app", Command: "apps create", Method: "POST", Path: "/api/apps",
 		Summary:     "Create an App",
-		Description: "Creates an App and reserves its address. The App's sandbox doesn't start, and nothing is published, until you use them. During the beta an organization can have 10 Apps.",
+		Description: "Creates an App and reserves its address. The App's dev sandbox doesn't start, and nothing is published, until you use them.",
 		Section:     "manage", Shortcut: "", Aliases: nil, Example: []string{"judt apps create --name \"Acme hiring\"", "judt apps create --name Blog --slug acme-blog --template-id tpl_..."},
 		Args: nil, AppArg: false, AppScoped: false, HasBody: true, Keyed: true,
 		Secret: nil, Print: "", Exit: "", Confirm: false,
@@ -72,7 +72,7 @@ var operations = []Operation{
 			{Name: "visibility", Parent: "production", Type: "string", Enum: []string{"public", "password", "private"}, Required: false,
 				Description: "Who can reach the published App:\n- `public`: anyone.\n- `password`: anyone with the App's password, for 60 minutes at a time.\n- `private`: members of the App's organization, who sign in through judt.\n\nAccess tokens open password-protected and private Apps. The sandbox is always private to the organization."},
 			{Name: "slug", Parent: "", Type: "string", Enum: nil, Required: false,
-				Description: "The App's label under the App base domain. If another App has the slug, including a deleted App, or the slug is reserved, the request returns `409 slug_unavailable`. Reserved slugs: `staging`, `preview`, `api`, `www`, `local`. If you omit it, the API generates one, such as `plucky-teal-tatooine`."},
+				Description: "The App's label under the App base domain. If another App has the slug, including a deleted App, or the slug is reserved, the request returns `409 slug_unavailable`. Reserved slugs: `staging`, `preview`, `api`, `www`, `local`, `cname`. If you omit it, the API generates one, such as `plucky-teal-tatooine`."},
 			{Name: "template_id", Parent: "", Type: "string", Enum: nil, Required: false,
 				Description: "The ID of the template to create the App from. To list templates, use `GET /api/templates`. Default: the Hello template. An unknown ID returns `404 template_not_found`."},
 		},
@@ -155,7 +155,7 @@ var operations = []Operation{
 		Secret: nil, Print: "", Exit: "", Confirm: false,
 		Query: []Param{
 			{Name: "category", Parent: "", Type: "string", Enum: nil, Required: false,
-				Description: "Returns only events in these categories. Separate values with commas. Values: `sandbox`, `deployment`, `deletion`."},
+				Description: "Returns only events in these categories. Separate values with commas. Values: `sandbox`, `deployment`, `deletion`, `domain`."},
 			{Name: "cursor", Parent: "", Type: "string", Enum: nil, Required: false,
 				Description: "Where to start: the `next_cursor` of the page before, listed with the same `sort`. Without it, the list starts with the first events."},
 			{Name: "kind", Parent: "", Type: "string", Enum: nil, Required: false,
@@ -227,7 +227,7 @@ var operations = []Operation{
 		Query: nil,
 		Body: []Param{
 			{Name: "content", Parent: "", Type: "string", Enum: nil, Required: true,
-				Description: "The file's UTF-8 text, up to 1 MiB."},
+				Description: "The file's UTF-8 text, up to 4 MiB."},
 		},
 	},
 	{
@@ -256,7 +256,7 @@ var operations = []Operation{
 	{
 		ID: "list_apps", Command: "apps list", Method: "GET", Path: "/api/apps",
 		Summary:     "List Apps",
-		Description: "Lists the organization's Apps, oldest first. To include deleted Apps, set `include_deleted` to `true`.",
+		Description: "Lists existing Apps, oldest first. To include deleted Apps, set `include_deleted` to `true`.",
 		Section:     "manage", Shortcut: "", Aliases: []string{"ls"}, Example: []string{"judt apps list", "judt apps list --json"},
 		Args: nil, AppArg: false, AppScoped: false, HasBody: false, Keyed: false,
 		Secret: nil, Print: "", Exit: "", Confirm: false,
@@ -385,7 +385,7 @@ var operations = []Operation{
 	{
 		ID: "set_secret", Command: "apps secrets set", Method: "PUT", Path: "/api/apps/{id}/secrets/{name}",
 		Summary:     "Set a Secret",
-		Description: "Creates the Secret with this name, or replaces its value. A running sandbox's dev server gets the new value at once, and production gets it at the next deploy.\n\nIf a waiting agent turn requested this Secret, and it's the last one that the turn needs, the turn resumes.",
+		Description: "Creates the Secret with this name, or replaces its value. A running sandbox's dev server gets the new value at once, and production gets it at the next deploy.",
 		Section:     "", Shortcut: "", Aliases: nil, Example: []string{"judt apps secrets set STRIPE_SECRET_KEY", "pbpaste | judt apps secrets set STRIPE_SECRET_KEY"},
 		Args: []string{"name"}, AppArg: false, AppScoped: true, HasBody: true, Keyed: false,
 		Secret: []string{"value"}, Print: "", Exit: "", Confirm: false,
@@ -525,7 +525,7 @@ var operations = []Operation{
 	{
 		ID: "create_turn", Command: "apps turns create", Method: "POST", Path: "/api/apps/{id}/sessions/{session_id}/turns",
 		Summary:     "Send a message",
-		Description: "Starts a turn with your message. If the session already has an active turn, the new turn waits in a queue behind it. The queue holds up to five turns, and they run in the order that you sent them.\n\nThe response returns when the turn starts or joins the queue, not when it finishes. To follow the turn, stream the session's events or get the turn.",
+		Description: "Starts a turn with your message. If the session already has an active turn, the new turn waits in a queue behind it. The queue holds up to five turns, and they run in the order that you sent them. To tell a running turn something now instead, use `POST /api/apps/{id}/sessions/{session_id}/turns/{turn_id}/messages`.\n\nThe response returns when the turn starts or joins the queue, not when it finishes. To follow the turn, stream the session's events or get the turn.",
 		Section:     "", Shortcut: "", Aliases: nil, Example: []string{"judt apps turns create ses_... \"Make the header sticky\""},
 		Args: []string{"session_id", "message"}, AppArg: false, AppScoped: true, HasBody: true, Keyed: true,
 		Secret: nil, Print: "", Exit: "", Confirm: false,
@@ -594,12 +594,14 @@ var operations = []Operation{
 	{
 		ID: "update_app", Command: "apps update", Method: "PATCH", Path: "/api/apps/{id}",
 		Summary:     "Update an App",
-		Description: "Changes the App's name, slug, or production access. If a deployment is in progress, a change to the slug or to production access returns `409 deployment_unsettled`. Try again after the deployment finishes. A new name applies at once.",
+		Description: "Changes the App's name, slug, custom domain, or production access. If a deployment is in progress, a change to the slug or to production access, or removing a custom domain that's serving, returns `409 deployment_unsettled`. Try again after the deployment finishes. A new name applies at once.\n\nSetting a custom domain returns at once, before the domain serves. Add the DNS records in the App's `domain_records`, then get the App until `domain_status` is `active`.",
 		Section:     "manage", Shortcut: "", Aliases: nil, Example: []string{"judt apps update --name \"Acme careers\"", "judt apps update --production-visibility private"},
 		Args: nil, AppArg: true, AppScoped: true, HasBody: true, Keyed: true,
 		Secret: nil, Print: "", Exit: "", Confirm: false,
 		Query: nil,
 		Body: []Param{
+			{Name: "domain", Parent: "", Type: "string", Enum: nil, Required: false,
+				Description: "A hostname you own to serve the App at, such as `jobs.acme.com`, or `null` to remove the custom domain. An App has one custom domain, and it keeps serving at its slug address too.\n\nSetting a domain returns at once with `domain_status` set to `pending`. Add the DNS records in `domain_records`, then get the App until `domain_status` is `active`. Setting a second domain keeps the first one serving until the second is active. Setting the same domain again checks its DNS again right away.\n\nAfter you remove a domain, remove its DNS records too. While they point at Judt, another Judt customer can add the domain to an App of theirs."},
 			{Name: "name", Parent: "", Type: "string", Enum: nil, Required: false,
 				Description: "The App's display name, up to 100 characters."},
 			{Name: "password", Parent: "production", Type: "string", Enum: nil, Required: false,
@@ -607,7 +609,7 @@ var operations = []Operation{
 			{Name: "visibility", Parent: "production", Type: "string", Enum: []string{"public", "password", "private"}, Required: false,
 				Description: "Who can reach the published App:\n- `public`: anyone.\n- `password`: anyone with the App's password, for 60 minutes at a time.\n- `private`: members of the App's organization, who sign in through judt.\n\nAccess tokens open password-protected and private Apps. The sandbox is always private to the organization."},
 			{Name: "slug", Parent: "", Type: "string", Enum: nil, Required: false,
-				Description: "The App's label under the App base domain. If another App has the slug, including a deleted App, or the slug is reserved, the request returns `409 slug_unavailable`. Reserved slugs: `staging`, `preview`, `api`, `www`, `local`."},
+				Description: "The App's label under the App base domain. If another App has the slug, including a deleted App, or the slug is reserved, the request returns `409 slug_unavailable`. Reserved slugs: `staging`, `preview`, `api`, `www`, `local`, `cname`."},
 		},
 	},
 	{
@@ -623,7 +625,7 @@ var operations = []Operation{
 	{
 		ID: "get_me", Command: "auth whoami", Method: "GET", Path: "/api/me",
 		Summary:     "Show who you're signed in as, and in which organization",
-		Description: "Returns who the request acts as: the person, the organization that the credential reaches, the person's role in it, and the credential itself. Use it to check a credential, or to find out whether it reaches one App or all of them.",
+		Description: "whoami. Returns who the request acts as: the person, the organization that the credential reaches, the person's role in it, and the credential itself. Use it to check a credential, or to find out whether it reaches one App or all of them.",
 		Section:     "", Shortcut: "whoami", Aliases: nil, Example: []string{"judt auth whoami", "judt whoami --json"},
 		Args: nil, AppArg: false, AppScoped: false, HasBody: false, Keyed: false,
 		Secret: nil, Print: "", Exit: "", Confirm: false,
