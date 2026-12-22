@@ -220,7 +220,7 @@ var operations = []Operation{
 	{
 		ID: "write_file", Command: "apps files write", Method: "PUT", Path: "/api/apps/{id}/files/{path}",
 		Summary:     "Write a file",
-		Description: "Creates or replaces a text file in the App's sandbox, up to 1 MiB, and\ncreates any missing folders. Pass the text with --content: @path reads a\nlocal file, and - reads stdin.\n\nThe change is in the sandbox only until you commit it with\n`judt apps commit`.",
+		Description: "Creates or replaces a text file in the App's sandbox, up to 4 MiB, and\ncreates any missing folders. Pass the text with --content: @path reads a\nlocal file, and - reads stdin.\n\nThe change is in the sandbox only until you commit it with\n`judt apps commit`.",
 		Section:     "", Shortcut: "", Aliases: []string{"put"}, Example: []string{"judt apps files write src/index.ts --content @src/index.ts", "echo \"hello\" | judt apps files write README.md --content -"},
 		Args: []string{"path"}, AppArg: false, AppScoped: true, HasBody: true, Keyed: true,
 		Secret: nil, Print: "", Exit: "", Confirm: false,
@@ -582,6 +582,19 @@ var operations = []Operation{
 		Body: nil,
 	},
 	{
+		ID: "send_turn_message", Command: "apps turns message", Method: "POST", Path: "/api/apps/{id}/sessions/{session_id}/turns/{turn_id}/messages",
+		Summary:     "Message a running turn",
+		Description: "Sends a message to a running turn, without waiting for the turn to finish. The\nagent reads it at its next step and adjusts its work. To have the message wait\nfor the turn to finish instead, use `judt apps turns create`.\n\nOnly the person that the turn acts for can message it.",
+		Section:     "", Shortcut: "", Aliases: nil, Example: []string{"judt apps turns message ses_... trn_... \"Keep the old logo\""},
+		Args: []string{"session_id", "turn_id", "message"}, AppArg: false, AppScoped: true, HasBody: true, Keyed: true,
+		Secret: nil, Print: "", Exit: "", Confirm: false,
+		Query: nil,
+		Body: []Param{
+			{Name: "message", Parent: "", Type: "string", Enum: nil, Required: true,
+				Description: "What to tell the agent while it works, up to 32 KiB."},
+		},
+	},
+	{
 		ID: "unpublish_app", Command: "apps unpublish", Method: "POST", Path: "/api/apps/{id}/unpublish",
 		Summary:     "Unpublish an App",
 		Description: "Takes the App offline. The App's deployments stay readable, and the next deployment publishes the App again.",
@@ -675,5 +688,15 @@ var operations = []Operation{
 				Description: "A comma-separated list of fields to sort by: `name`, `created_at`, or `updated_at`. Each field sorts ascending. To sort a field descending, prefix it with `-`. Ties are sorted by `id`."},
 		},
 		Body: nil,
+	},
+	{
+		ID: "get_usage", Command: "usage", Method: "GET", Path: "/api/usage",
+		Summary:     "Show the organization's plan and how much of each limit it has used",
+		Description: "Returns the organization's plan and how much of each limit it has used: Apps, and the hours its sandboxes have run in the current period. An agent that registered without a person is on the `anonymous` plan until a person claims its App.",
+		Section:     "core", Shortcut: "", Aliases: nil, Example: []string{"judt usage", "judt usage --json"},
+		Args: nil, AppArg: false, AppScoped: false, HasBody: false, Keyed: false,
+		Secret: nil, Print: "", Exit: "", Confirm: false,
+		Query: nil,
+		Body:  nil,
 	},
 }
