@@ -176,3 +176,83 @@ func TestTerminalText(t *testing.T) {
 		t.Errorf("run: %q %v", out.String(), err)
 	}
 }
+
+func TestDatabaseQuery(t *testing.T) {
+	t.Setenv("JUDT_APP", "app_1")
+	var path string
+	var body map[string]any
+	api := func(w http.ResponseWriter, r *http.Request) {
+		path = r.Method + " " + r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Write([]byte(`{"columns":["id"],"rows":[[1]],"truncated":false,"duration_ms":1}`))
+	}
+	_, errOut, code := run(t, api, "apps", "db", "query", "main", "SELECT * FROM users WHERE id = ?", "--params", "[7]", "--limit", "5")
+	if code != 0 || path != "POST /api/apps/app_1/databases/main/query" || body["sql"] != "SELECT * FROM users WHERE id = ?" {
+		t.Fatalf("exit %d: %s %v %s", code, path, body, errOut)
+	}
+	if p, _ := body["params"].([]any); len(p) != 1 || p[0] != float64(7) || body["limit"] != float64(5) {
+		t.Errorf("body %v", body)
+	}
+
+	var out, notes bytes.Buffer
+	s := &state{out: &out, errOut: &notes, stdoutTTY: true}
+	if err := s.print(nil, []byte(`{"columns":["id","at","note"],"rows":[[1,1792987787435,null],[2,"9007199254740993","two\nlines"]],"truncated":true,"duration_ms":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if want := "id  at                note\n1   1792987787435     -\n2   9007199254740993  two lines\n"; out.String() != want {
+		t.Errorf("rows:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if !strings.Contains(notes.String(), "first 2 rows") {
+		t.Errorf("nothing says the rows were cut: %q", notes.String())
+	}
+	out.Reset()
+	if err := s.print(&Operation{Table: "tables"}, []byte(`{"name":"main","size":8192,"tables":[{"name":"users","type":"table","row_count":3,"columns":[{"name":"id"},{"name":"email"}],"foreign_keys":[]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"size  8192", "ROW_COUNT", "id, email"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestDatabaseExport(t *testing.T) {
+	t.Setenv("JUDT_APP", "app_1")
+	t.Chdir(t.TempDir())
+	name, cut := "shop-main.sqlite", false
+	api := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		if cut {
+			w.Header().Set("Content-Length", "100")
+		}
+		w.Write([]byte("SQLite\x00data"))
+	}
+	export := func(args ...string) (string, string, int) {
+		return run(t, api, append([]string{"apps", "databases", "export", "main", "--format", "sqlite"}, args...)...)
+	}
+	saved := func(path string) string { data, _ := os.ReadFile(path); return string(data) }
+
+	if _, errOut, code := export(); code != 0 || saved(name) != "SQLite\x00data" || !strings.Contains(errOut, "Saved shop-main.sqlite (11 bytes)") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if _, errOut, code := export(); code != 2 || !strings.Contains(errOut, "already exists") {
+		t.Errorf("a second export replaced the first: %d %s", code, errOut)
+	}
+	if _, errOut, code := export("--output", name); code != 0 {
+		t.Errorf("--output didn't replace the file: %d %s", code, errOut)
+	}
+	if out, _, code := export("-o", "-"); code != 0 || out != "SQLite\x00data" {
+		t.Errorf("stdout: %d %q", code, out)
+	}
+	name = "../../outside.sqlite"
+	if _, errOut, code := export(); code != 0 || saved("outside.sqlite") == "" {
+		t.Errorf("a name with a path: %d %s", code, errOut)
+	}
+	cut = true
+	if _, errOut, code := export("-o", "cut.sqlite"); code == 0 || !strings.Contains(errOut, "nothing was saved") || saved("cut.sqlite") != "" {
+		t.Errorf("a cut-off export: %d %s", code, errOut)
+	}
+	if left, _ := os.ReadDir("."); len(left) != 2 {
+		t.Errorf("left behind: %v", left)
+	}
+}

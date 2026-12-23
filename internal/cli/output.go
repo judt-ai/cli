@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 )
@@ -71,13 +72,56 @@ func (s *state) printText(op *Operation, body []byte) {
 			return
 		}
 	}
+	if isObj {
+		columns, isQuery := obj.get("columns").([]any)
+		if rows, ok := obj.get("rows").([]any); ok && isQuery {
+			s.printRows(columns, rows)
+			if obj.get("truncated") == true {
+				fmt.Fprintf(s.errOut, "Showing the first %d rows. For more, raise --limit, or export them all.\n", len(rows))
+			}
+			return
+		}
+	}
+	var table []any
+	if op != nil && op.Table != "" && isObj {
+		table, _ = obj.get(op.Table).([]any)
+		var rest object
+		for _, kv := range obj {
+			if kv.k != op.Table {
+				rest = append(rest, kv)
+			}
+		}
+		v = rest
+	}
 	w := tabwriter.NewWriter(s.out, 0, 2, 2, ' ', 0)
 	flatten(w, "", v)
+	w.Flush()
+	if len(table) > 0 {
+		fmt.Fprintln(s.out)
+		s.printTable(table)
+	}
+}
+
+// printRows shows a query's rows under its column names.
+func (s *state) printRows(columns, rows []any) {
+	if len(rows) == 0 {
+		fmt.Fprintln(s.errOut, "No rows.")
+		return
+	}
+	w := tabwriter.NewWriter(s.out, 0, 2, 2, ' ', 0)
+	for _, r := range append([]any{columns}, rows...) {
+		values, _ := r.([]any)
+		cells := make([]string, len(values))
+		for i, v := range values {
+			cells[i] = cell(v, 60)
+		}
+		fmt.Fprintln(w, strings.Join(cells, "\t"))
+	}
 	w.Flush()
 }
 
 // preferred are the columns a list shows, in order, when its rows have them.
-var preferred = []string{"id", "time", "name", "slug", "title", "path", "size", "status", "sandbox_status", "level", "source", "kind", "subject", "url", "commit_sha", "message", "created_at"}
+var preferred = []string{"id", "time", "name", "slug", "title", "path", "size", "status", "sandbox_status", "level", "source", "kind", "subject", "url", "commit_sha", "message", "row_count", "columns", "created_at"}
 
 func (s *state) printTable(rows []any) {
 	if len(rows) == 0 {
@@ -139,12 +183,18 @@ func cell(v any, max int) string {
 	case string:
 		s = t
 	case float64:
-		s = fmt.Sprint(t)
+		s = strconv.FormatFloat(t, 'f', -1, 64) // never 1.79e+12, which is a time
 	case bool:
 		s = fmt.Sprint(t)
 	case []any:
 		parts := make([]string, len(t))
 		for i, item := range t {
+			// A list of named things, such as a table's columns, reads as their names.
+			if named, ok := item.(object); ok {
+				if name, ok := named.get("name").(string); ok {
+					item = name
+				}
+			}
 			parts[i] = cell(item, 0)
 		}
 		s = strings.Join(parts, ", ")

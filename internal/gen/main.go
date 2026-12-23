@@ -31,6 +31,8 @@ type entry struct {
 	Secret   []string `yaml:"secret"`
 	Print    string   `yaml:"print"`
 	Exit     string   `yaml:"exit"`
+	Table    string   `yaml:"table"`
+	File     bool     `yaml:"file"`
 	Confirm  bool     `yaml:"confirm"`
 	Shortcut string   `yaml:"shortcut"`
 	// Short and Help replace the spec's summary and description where those
@@ -381,6 +383,9 @@ func render(cmds commands, ops []operation) []byte {
 		fmt.Fprintf(&b, "Section: %s, Shortcut: %s, Aliases: %s, Example: %s,\n", q(op.Section), q(op.Shortcut), strs(op.Aliases), strs(op.Example))
 		fmt.Fprintf(&b, "Args: %s, AppArg: %t, AppScoped: %t, HasBody: %t, Keyed: %t,\n", strs(op.Args), op.AppArg, op.AppScoped, op.HasBody, op.Keyed)
 		fmt.Fprintf(&b, "Secret: %s, Print: %s, Exit: %s, Confirm: %t,\n", strs(op.Secret), q(op.Print), q(op.Exit), op.Confirm)
+		if op.Table != "" || op.File {
+			fmt.Fprintf(&b, "Table: %s, File: %t,\n", q(op.Table), op.File)
+		}
 		fmt.Fprintf(&b, "Query: %s,\nBody: %s,\n},\n", params(op.Query), params(op.Body))
 	}
 	b.WriteString("}\n")

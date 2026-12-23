@@ -36,6 +36,9 @@ type Request struct {
 	Body any
 	// IdempotencyKey is sent when it isn't empty.
 	IdempotencyKey string
+	// Save, when set, receives a successful answer's body as it arrives, instead
+	// of Response.Body holding it. The answer may be a file of any size.
+	Save func(header http.Header, body io.Reader) error
 }
 
 // Response is a successful answer.
@@ -127,7 +130,11 @@ func (c *Client) send(ctx context.Context, r Request, refresh bool) (*Response, 
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
+	if r.Save != nil {
+		req.Header.Set("Accept", "*/*")
+	} else {
+		req.Header.Set("Accept", "application/json")
+	}
 	req.Header.Set("User-Agent", c.UserAgent)
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -140,6 +147,9 @@ func (c *Client) send(ctx context.Context, r Request, refresh bool) (*Response, 
 		return nil, fmt.Errorf("calling %s: %w", c.BaseURL, err)
 	}
 	defer resp.Body.Close()
+	if r.Save != nil && resp.StatusCode < 300 {
+		return &Response{Status: resp.StatusCode, Header: resp.Header}, r.Save(resp.Header, resp.Body)
+	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
