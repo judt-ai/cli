@@ -49,6 +49,8 @@ judt apps commit "Add the pricing page"
 judt apps deploy
 pbpaste | judt apps secrets set STRIPE_SECRET_KEY
 judt apps logs --level error
+judt apps databases query main "SELECT * FROM orders ORDER BY id DESC LIMIT 20"
+judt apps databases export main --format sqlite
 judt api GET /api/apps                  # anything else
 ```
 

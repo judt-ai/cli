@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -144,9 +148,13 @@ func (s *state) operationCommand(op *Operation, name string) *cobra.Command {
 		body = append(body, bind(p))
 	}
 	var key string
+	var output string
 	var yes, all bool
 	if op.Keyed {
 		cmd.Flags().StringVar(&key, "idempotency-key", "", "Retry an interrupted run: pass the key that the failed run printed, to pick up its work instead of repeating it.")
+	}
+	if op.File {
+		cmd.Flags().StringVarP(&output, "output", "o", "", "The file to write, which is replaced if it exists, or - for stdout. Without it, the file gets the name that the API suggests, in the current directory.")
 	}
 	if op.Confirm {
 		cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Don't ask for confirmation. Needed outside a terminal.")
@@ -160,7 +168,7 @@ func (s *state) operationCommand(op *Operation, name string) *cobra.Command {
 	}
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		return s.run(cmd, op, args, query, body, key, yes, all)
+		return s.run(cmd, op, args, query, body, key, output, yes, all)
 	}
 	return cmd
 }
@@ -198,7 +206,7 @@ func leafHelp(op *Operation) string {
 	return wrap(text, 80)
 }
 
-func (s *state) run(cmd *cobra.Command, op *Operation, args []string, query, body []boundParam, key string, yes, all bool) error {
+func (s *state) run(cmd *cobra.Command, op *Operation, args []string, query, body []boundParam, key, output string, yes, all bool) error {
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -339,8 +347,11 @@ func (s *state) run(cmd *cobra.Command, op *Operation, args []string, query, bod
 	if payload != nil {
 		req.Body = payload
 	}
+	if op.File {
+		req.Save = func(h http.Header, body io.Reader) error { return s.saveFile(output, h, body) }
+	}
 	resp, err := client.Do(ctx, req)
-	if err != nil {
+	if err != nil || op.File {
 		return err
 	}
 	result := resp.Body
@@ -353,6 +364,58 @@ func (s *state) run(cmd *cobra.Command, op *Operation, args []string, query, bod
 		s.saveCreatedApp(result)
 	}
 	return s.print(op, result)
+}
+
+// saveFile writes an answer's file to output, to stdout for "-", or under the name
+// the API gives it. The file appears whole or not at all: an answer cut short
+// leaves nothing behind.
+func (s *state) saveFile(output string, h http.Header, body io.Reader) error {
+	if output == "-" {
+		_, err := io.Copy(s.out, body)
+		return err
+	}
+	if output == "" {
+		_, params, _ := mime.ParseMediaType(h.Get("Content-Disposition"))
+		// Only the last part: the API names a file, never where it goes.
+		output = filepath.Base(filepath.Clean("/" + strings.ReplaceAll(params["filename"], `\`, "/")))
+		if output == "/" || output == string(filepath.Separator) {
+			return usageError{errors.New("name the file with --output")}
+		}
+		if _, err := os.Lstat(output); err == nil {
+			return usageError{fmt.Errorf("%s already exists: replace it with --output %s, or name another file", output, output)}
+		}
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(output), ".judt-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	n, err := io.Copy(tmp, body)
+	if closed := tmp.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return fmt.Errorf("the file didn't arrive whole, so nothing was saved: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), output); err != nil {
+		return err
+	}
+	fmt.Fprintf(s.errOut, "Saved %s (%s).\n", output, byteSize(n))
+	return nil
+}
+
+func byteSize(n int64) string {
+	size, unit := float64(n), "bytes"
+	for _, u := range []string{"KB", "MB", "GB"} {
+		if size < 1024 {
+			break
+		}
+		size, unit = size/1024, u
+	}
+	if unit == "bytes" {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	return fmt.Sprintf("%.1f %s", size, unit)
 }
 
 // allPages follows next_cursor until has_more is false and returns one list.

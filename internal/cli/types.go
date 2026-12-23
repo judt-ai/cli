@@ -40,6 +40,10 @@ type Operation struct {
 	// Print is a string field printed as-is in a terminal; Exit an integer field
 	// that becomes the exit code.
 	Print, Exit string
+	// Table is a list field shown as a table in a terminal, under the other fields.
+	Table string
+	// File operations answer a file, which --output names.
+	File        bool
 	Confirm     bool
 	Query, Body []Param
 }
